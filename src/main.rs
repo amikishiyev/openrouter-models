@@ -1,28 +1,74 @@
 use clap::Parser;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fmt;
+
+#[derive(Debug, Clone, Copy)]
+enum Provider {
+    OpenRouter,
+    Ollama,
+    OpenCode,
+    NvidiaNim,
+    HuggingFace,
+    LmStudio,
+}
+
+impl Provider {
+    fn all() -> &'static [&'static str] {
+        &["openrouter", "ollama", "opencode", "nvidia-nim", "huggingface", "lmstudio"]
+    }
+
+    fn url(self) -> &'static str {
+        match self {
+            Provider::OpenRouter => "https://openrouter.ai/api/v1/models",
+            Provider::Ollama => "http://localhost:11434/api/tags",
+            Provider::OpenCode => "https://opencode.ai/zen/v1/models",
+            Provider::NvidiaNim => "https://integrate.api.nvidia.com/v1/models",
+            Provider::HuggingFace => "https://huggingface.co/api/models",
+            Provider::LmStudio => "http://localhost:1234/v1/models",
+        }
+    }
+}
+
+impl fmt::Display for Provider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}",
+            match self {
+                Provider::OpenRouter => "openrouter",
+                Provider::Ollama => "ollama",
+                Provider::OpenCode => "opencode",
+                Provider::NvidiaNim => "nvidia-nim",
+                Provider::HuggingFace => "huggingface",
+                Provider::LmStudio => "lmstudio",
+            }
+        )
+    }
+}
 
 #[derive(Debug, Deserialize)]
-struct ApiResponse {
-    data: Vec<Model>,
+struct OrResponse {
+    data: Vec<OrModel>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Model {
+struct OrModel {
     id: String,
     name: Option<String>,
     description: Option<String>,
-    architecture: Option<Architecture>,
-    pricing: Option<Pricing>,
+    architecture: Option<OrArchitecture>,
+    pricing: Option<OrPricing>,
     #[serde(rename = "supported_parameters")]
     supported_parameters: Option<Vec<String>>,
     #[serde(rename = "top_provider")]
-    top_provider: Option<TopProvider>,
+    top_provider: Option<OrTopProvider>,
     #[serde(rename = "context_length")]
     context_length: Option<u64>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Architecture {
+struct OrArchitecture {
     modality: Option<String>,
     #[serde(rename = "input_modalities")]
     input_modalities: Option<Vec<String>>,
@@ -34,7 +80,7 @@ struct Architecture {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct Pricing {
+struct OrPricing {
     prompt: Option<String>,
     completion: Option<String>,
     image: Option<String>,
@@ -51,7 +97,7 @@ struct Pricing {
 }
 
 #[derive(Debug, Deserialize, Serialize)]
-struct TopProvider {
+struct OrTopProvider {
     #[serde(rename = "context_length")]
     context_length: Option<u64>,
     #[serde(rename = "max_completion_tokens")]
@@ -60,42 +106,56 @@ struct TopProvider {
     is_moderated: Option<bool>,
 }
 
+#[derive(Debug, Serialize)]
+struct FlatModel {
+    id: String,
+    name: Option<String>,
+    provider: String,
+    owner: Option<String>,
+    context_length: Option<u64>,
+    raw: Value,
+}
+
 #[derive(Parser, Debug)]
-#[command(name = "openrouter-models", about = "List and filter OpenRouter models")]
+#[command(name = "openrouter-models", about = "List and filter models from OpenRouter and other providers")]
 struct Args {
-    #[arg(long, help = "Filter by modality (e.g. text, image, audio, video)")]
+    #[arg(long, help = "Filter by modality (OpenRouter only)")]
     modality: Option<String>,
 
-    #[arg(long, help = "Show only free models")]
+    #[arg(long, help = "Show only free models (OpenRouter only)")]
     free: bool,
 
-    #[arg(long, help = "Show only paid models")]
+    #[arg(long, help = "Show only paid models (OpenRouter only)")]
     paid: bool,
 
-    #[arg(long, help = "Show only models with tool/function calling support")]
+    #[arg(long, help = "Show only models with tool/function calling (OpenRouter only)")]
     tools: bool,
 
-    #[arg(long, help = "Show only models with vision support (image input)")]
+    #[arg(long, help = "Show only models with vision (OpenRouter only)")]
     vision: bool,
 
-    #[arg(long, help = "Show only multimodal models")]
+    #[arg(long, help = "Show only multimodal models (OpenRouter only)")]
     multimodal: bool,
 
-    #[arg(long, help = "Filter by output modality (e.g. text, image, audio)")]
+    #[arg(long, help = "Filter by output modality (OpenRouter only)")]
     output: Option<String>,
 
     #[arg(short, long, help = "Output as pretty JSON")]
     json: bool,
 
-    #[arg(long, default_value = "https://openrouter.ai/api/v1/models")]
-    api_url: String,
+    #[arg(
+        long,
+        help = "Provider mnemonic (openrouter, ollama, opencode, nvidia-nim, huggingface, lmstudio) or full API URL",
+        default_value = "openrouter"
+    )]
+    provider: String,
 }
 
 fn pricing_val(s: &Option<String>) -> f64 {
     s.as_deref().unwrap_or("0").parse::<f64>().unwrap_or(0.0)
 }
 
-fn is_free(pricing: &Option<Pricing>) -> bool {
+fn is_free(pricing: &Option<OrPricing>) -> bool {
     match pricing {
         Some(p) => {
             pricing_val(&p.prompt) == 0.0
@@ -112,7 +172,7 @@ fn is_free(pricing: &Option<Pricing>) -> bool {
     }
 }
 
-fn has_input_modality(model: &Model, modality: &str) -> bool {
+fn or_has_input_modality(model: &OrModel, modality: &str) -> bool {
     if let Some(arch) = &model.architecture {
         if let Some(inputs) = &arch.input_modalities {
             return inputs.iter().any(|m| m.eq_ignore_ascii_case(modality));
@@ -121,7 +181,7 @@ fn has_input_modality(model: &Model, modality: &str) -> bool {
     false
 }
 
-fn has_output_modality(model: &Model, modality: &str) -> bool {
+fn or_has_output_modality(model: &OrModel, modality: &str) -> bool {
     if let Some(arch) = &model.architecture {
         if let Some(outputs) = &arch.output_modalities {
             return outputs.iter().any(|m| m.eq_ignore_ascii_case(modality));
@@ -136,9 +196,9 @@ fn has_output_modality(model: &Model, modality: &str) -> bool {
     false
 }
 
-fn modality_matches_any(model: &Model, filter: &str) -> bool {
+fn or_modality_matches(model: &OrModel, filter: &str) -> bool {
     let filter = filter.to_lowercase();
-    if has_input_modality(model, &filter) || has_output_modality(model, &filter) {
+    if or_has_input_modality(model, &filter) || or_has_output_modality(model, &filter) {
         return true;
     }
     if let Some(arch) = &model.architecture {
@@ -151,13 +211,13 @@ fn modality_matches_any(model: &Model, filter: &str) -> bool {
     false
 }
 
-fn display_model_json(model: &Model) {
+fn display_or_json(model: &OrModel) {
     println!("{}", serde_json::to_string_pretty(model).unwrap());
     println!("---");
 }
 
-fn display_model_text(model: &Model) {
-    let name = model.name.as_deref().unwrap_or(&model.id);
+fn display_or_text(model: &OrModel) {
+    let id = &model.id;
     let modality = model
         .architecture
         .as_ref()
@@ -173,12 +233,7 @@ fn display_model_text(model: &Model) {
     };
     let ctx = model
         .context_length
-        .or_else(|| {
-            model
-                .top_provider
-                .as_ref()
-                .and_then(|t| t.context_length)
-        })
+        .or_else(|| model.top_provider.as_ref().and_then(|t| t.context_length))
         .map(|c| format!("{}", c))
         .unwrap_or_else(|| "?".to_string());
     let has_tools = model
@@ -186,90 +241,220 @@ fn display_model_text(model: &Model) {
         .as_ref()
         .map(|p| p.iter().any(|s| s == "tools"))
         .unwrap_or(false);
-    let has_vision = has_input_modality(model, "image");
+    let has_vision = or_has_input_modality(model, "image");
     let is_free_flag = is_free(&model.pricing);
-    let tag = if is_free_flag {
-        " FREE"
-    } else {
-        ""
-    };
-
+    let tag = if is_free_flag { "  FREE" } else { "" };
     let tools_tag = if has_tools { " T" } else { "  " };
     let vision_tag = if has_vision { " V" } else { "  " };
 
     println!(
-        "{:<45} {:<30} {:<20} {:>10} tok {}{}{}",
-        name, modality, pricing, ctx, tools_tag, vision_tag, tag,
+        "{:<55} {:<20} {:<15} {:>10} tok {}{}{}",
+        id, modality, pricing, ctx, tools_tag, vision_tag, tag,
     );
+}
+
+fn display_flat_json(model: &FlatModel) {
+    println!("{}", serde_json::to_string_pretty(model).unwrap());
+    println!("---");
+}
+
+fn display_flat_text(model: &FlatModel) {
+    let id = &model.id;
+    let owner = model.owner.as_deref().unwrap_or("");
+    let ctx = model
+        .context_length
+        .map(|c| format!("{}", c))
+        .unwrap_or_else(|| "?".to_string());
+
+    println!(
+        "{:<55} {:>10} tok  {}",
+        id, ctx, owner,
+    );
+}
+
+fn resolve_endpoint(raw: &str) -> Result<(Provider, String), String> {
+    if raw.starts_with("http://") || raw.starts_with("https://") {
+        // strip leading protocol for auto-detect
+        let remainder = raw
+            .trim_start_matches("https://")
+            .trim_start_matches("http://");
+        for p in &[
+            Provider::OpenRouter,
+            Provider::Ollama,
+            Provider::OpenCode,
+            Provider::NvidiaNim,
+            Provider::HuggingFace,
+            Provider::LmStudio,
+        ] {
+            let canon = p.url().trim_start_matches("https://").trim_start_matches("http://");
+            if remainder.starts_with(canon) || canon.starts_with(remainder) {
+                return Ok((*p, raw.to_string()));
+            }
+        }
+        return Ok((Provider::OpenRouter, raw.to_string()));
+    }
+
+    match raw {
+        "openrouter" => Ok((Provider::OpenRouter, Provider::OpenRouter.url().to_string())),
+        "ollama" => Ok((Provider::Ollama, Provider::Ollama.url().to_string())),
+        "opencode" => Ok((Provider::OpenCode, Provider::OpenCode.url().to_string())),
+        "nvidia-nim" => Ok((Provider::NvidiaNim, Provider::NvidiaNim.url().to_string())),
+        "huggingface" => Ok((Provider::HuggingFace, Provider::HuggingFace.url().to_string())),
+        "lmstudio" => Ok((Provider::LmStudio, Provider::LmStudio.url().to_string())),
+        other => Err(format!(
+            "Unknown endpoint '{}'. Use a full URL or one of: {}",
+            other,
+            Provider::all().join(", "),
+        )),
+    }
+}
+
+fn parse_openai_compat(body: Value) -> Vec<FlatModel> {
+    let data = body.get("data").and_then(|d| d.as_array()).cloned().unwrap_or_default();
+    data.into_iter()
+        .filter_map(|m| {
+            let id = m.get("id")?.as_str()?.to_string();
+            let name = m.get("name").or(m.get("id")).and_then(|v| v.as_str().map(String::from));
+            let owner = m.get("owned_by").and_then(|v| v.as_str().map(String::from));
+            let ctx = m
+                .get("context_length")
+                .or_else(|| m.pointer("/top_provider/context_length"))
+                .and_then(|v| v.as_u64());
+            Some(FlatModel { id, name, owner, context_length: ctx, provider: "openai".into(), raw: m })
+        })
+        .collect()
+}
+
+fn parse_ollama(body: Value) -> Vec<FlatModel> {
+    let data = body.get("models").and_then(|d| d.as_array()).cloned().unwrap_or_default();
+    data.into_iter()
+        .filter_map(|m| {
+            let id = m.get("name")?.as_str()?.to_string();
+            let name = Some(id.clone());
+            Some(FlatModel { id, name, owner: None, context_length: None, provider: "ollama".into(), raw: m })
+        })
+        .collect()
+}
+
+fn parse_huggingface(body: Value) -> Vec<FlatModel> {
+    let data = body.as_array().cloned().unwrap_or_default();
+    data.into_iter()
+        .filter_map(|m| {
+            let id = m.get("modelId").and_then(|v| v.as_str()).unwrap_or("?").to_string();
+            let name = m.get("id").or(m.get("modelId")).and_then(|v| v.as_str().map(String::from));
+            let ctx = m.get("context_length").and_then(|v| v.as_u64());
+            Some(FlatModel { id, name, owner: None, context_length: ctx, provider: "huggingface".into(), raw: m })
+        })
+        .collect()
+}
+
+fn parse_flat(provider: Provider, body: Value) -> Vec<FlatModel> {
+    match provider {
+        Provider::OpenCode | Provider::NvidiaNim | Provider::LmStudio => {
+            parse_openai_compat(body)
+        }
+        Provider::Ollama => parse_ollama(body),
+        Provider::HuggingFace => parse_huggingface(body),
+        Provider::OpenRouter => vec![],
+    }
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args = Args::parse();
 
-    let resp: ApiResponse = reqwest::blocking::get(&args.api_url)?.json()?;
+    let (provider, url) = resolve_endpoint(&args.provider).unwrap_or_else(|e| {
+        eprintln!("Error: {}", e);
+        std::process::exit(1);
+    });
 
-    let models = resp.data;
-    let total = models.len();
+    match provider {
+        Provider::OpenRouter => {
+            let resp: OrResponse = reqwest::blocking::get(&url)?.json()?;
+            let models = resp.data;
+            let total = models.len();
 
-    let filtered: Vec<&Model> = models
-        .iter()
-        .filter(|m| {
-            if args.tools {
-                let has_tools = m
-                    .supported_parameters
-                    .as_ref()
-                    .map(|p| p.iter().any(|s| s == "tools"))
-                    .unwrap_or(false);
-                if !has_tools {
-                    return false;
-                }
-            }
-            if args.vision {
-                if !has_input_modality(m, "image") {
-                    return false;
-                }
-            }
-            if args.multimodal {
-                if !has_input_modality(m, "image") && !has_input_modality(m, "audio") && !has_input_modality(m, "video") {
-                    return false;
-                }
-            }
-            if args.free && !is_free(&m.pricing) {
-                return false;
-            }
-            if args.paid && is_free(&m.pricing) {
-                return false;
-            }
-            if let Some(ref mod_filter) = args.modality {
-                if !modality_matches_any(m, mod_filter) {
-                    return false;
-                }
-            }
-            if let Some(ref out_filter) = args.output {
-                if !has_output_modality(m, out_filter) {
-                    return false;
-                }
-            }
-            true
-        })
-        .collect();
+            let filtered: Vec<&OrModel> = models
+                .iter()
+                .filter(|m| {
+                    if args.tools {
+                        let has_tools = m
+                            .supported_parameters
+                            .as_ref()
+                            .map(|p| p.iter().any(|s| s == "tools"))
+                            .unwrap_or(false);
+                        if !has_tools {
+                            return false;
+                        }
+                    }
+                    if args.vision && !or_has_input_modality(m, "image") {
+                        return false;
+                    }
+                    if args.multimodal {
+                        if !or_has_input_modality(m, "image")
+                            && !or_has_input_modality(m, "audio")
+                            && !or_has_input_modality(m, "video")
+                        {
+                            return false;
+                        }
+                    }
+                    if args.free && !is_free(&m.pricing) {
+                        return false;
+                    }
+                    if args.paid && is_free(&m.pricing) {
+                        return false;
+                    }
+                    if let Some(ref mod_filter) = args.modality {
+                        if !or_modality_matches(m, mod_filter) {
+                            return false;
+                        }
+                    }
+                    if let Some(ref out_filter) = args.output {
+                        if !or_has_output_modality(m, out_filter) {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .collect();
 
-    if args.json {
-        for m in &filtered {
-            display_model_json(m);
+            if args.json {
+                for m in &filtered {
+                    display_or_json(m);
+                }
+            } else {
+                println!(
+                    "{:<55} {:<20} {:<15} {:>10} tok",
+                    "Model ID", "Modality", "Pricing", "Context"
+                );
+                println!("{}", "-".repeat(110));
+                for m in &filtered {
+                    display_or_text(m);
+                }
+            }
+
+            eprintln!("Showing {} of {} models", filtered.len(), total);
         }
-    } else {
-        println!(
-            "{:<45} {:<30} {:<20} {:>10} tok",
-            "Model", "Modality", "Pricing", "Context"
-        );
-        println!("{}", "-".repeat(115));
-        for m in &filtered {
-            display_model_text(m);
+
+        _ => {
+            let body: Value = reqwest::blocking::get(&url)?.json()?;
+            let models = parse_flat(provider, body);
+            let total = models.len();
+
+            if args.json {
+                for m in &models {
+                    display_flat_json(m);
+                }
+            } else {
+                println!("{:<55} {:>10} tok  Owner", "Model ID", "Context");
+                println!("{}", "-".repeat(80));
+                for m in &models {
+                    display_flat_text(m);
+                }
+            }
+
+            eprintln!("Showing {} models from {}", total, provider);
         }
     }
-
-    eprintln!("Showing {} of {} models", filtered.len(), total);
 
     Ok(())
 }

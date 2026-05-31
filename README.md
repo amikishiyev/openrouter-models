@@ -1,8 +1,8 @@
 # openrouter-models
 
-List and filter [OpenRouter](https://openrouter.ai) models from the command line.
+List and filter models from [OpenRouter](https://openrouter.ai) and other AI providers from the command line.
 
-Fetches the [OpenRouter Models API](https://openrouter.ai/api/v1/models) and lets you filter by modality, capability, and pricing.
+Fetches the provider's models API and lets you filter by modality, capability, and pricing (OpenRouter-only filters).
 
 ## Usage
 
@@ -22,7 +22,7 @@ openrouter-models [OPTIONS]
 | `--vision` | Show only models that accept image input |
 | `--multimodal` | Show only models that accept image, audio, or video input |
 | `-j`, `--json` | Output full model metadata as pretty JSON |
-| `--api-url <URL>` | Custom API endpoint (default: `https://openrouter.ai/api/v1/models`) |
+| `--provider <PROVIDER>` | Provider mnemonic or full API URL (default: `openrouter`) |
 | `-h`, `--help` | Print help |
 
 ### Examples
@@ -51,6 +51,37 @@ cargo run -j
 
 # Pipe and grep
 cargo run -- --free | grep Llama
+
+# Query a different provider
+cargo run -- --provider ollama
+cargo run -- --provider opencode
+cargo run -- --provider nvidia-nim
+cargo run -- --provider huggingface
+cargo run -- --provider lmstudio
+
+# Custom API URL
+cargo run -- --provider https://custom.example.com/v1/models
+```
+
+## Providers
+
+The `--provider` flag accepts a mnemonic or a full URL:
+
+| Mnemonic | API Endpoint | Format |
+|----------|-------------|--------|
+| `openrouter` (default) | `https://openrouter.ai/api/v1/models` | Rich (pricing, capabilities, modalities) |
+| `ollama` | `http://localhost:11434/api/tags` | Ollama |
+| `opencode` | `https://opencode.ai/zen/v1/models` | OpenAI-compatible |
+| `nvidia-nim` | `https://integrate.api.nvidia.com/v1/models` | OpenAI-compatible |
+| `huggingface` | `https://huggingface.co/api/models` | Hub API |
+| `lmstudio` | `http://localhost:1234/v1/models` | OpenAI-compatible |
+
+When using a non-OpenRouter provider, filters such as `--free`, `--paid`, `--tools`, `--vision`, `--multimodal`,
+`--modality`, and `--output` are ignored — all models from that provider are shown.
+
+Full URL support auto-detects the provider from the hostname:
+```
+cargo run -- --provider http://localhost:11434/api/tags
 ```
 
 ## Output
